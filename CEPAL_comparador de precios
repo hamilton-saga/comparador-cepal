@@ -1,0 +1,106 @@
+library(shiny)
+library(readxl)
+library(dplyr)
+library(ggplot2)
+library(plotly)
+library(DT)
+library(rsconnect)
+
+# Cargar datos
+datos_cepal <- read_excel("D:/ASANCHEZ/02_ASANCHEZ_2025/07_PCI_ARCHIVOS/04_subir_app/lista_revisar_jul_25.xlsx", 
+                          sheet = "DIC_2025")
+
+# Preprocesamiento
+datos_cepal <- datos_cepal %>%
+  mutate(
+    pais_codigo = substr(pais, 1, 3),
+    trimestre = substr(pais, 8, 9),
+    año = substr(pais, 4, 7),
+    periodo = paste0(año, "T", trimestre),
+    region_nombre = ifelse(region == 1, "América Latina", "Caribe")
+  )
+
+# UI
+ui <- fluidPage(
+  titlePanel("INEI: Visualizador comparativo por producto y país"),
+  
+  sidebarLayout(
+    sidebarPanel(
+      selectizeInput("producto", "Selecciona un producto:",
+                     choices = sort(unique(datos_cepal$buscar)),
+                     selected = NULL,
+                     multiple = FALSE,
+                     options = list(placeholder = 'Escribe para buscar...', maxOptions = 510)),
+      
+      radioButtons("region", "Selecciona la región:",
+                   choices = c("América Latina", "Caribe", "Ambas"),
+                   selected = "América Latina", inline = TRUE)
+    ),
+    
+    mainPanel(
+      plotlyOutput("grafico", height = "600px"),
+      DTOutput("tabla")
+    )
+  )
+)
+
+# Server
+server <- function(input, output, session) {
+  
+  datos_filtrados <- reactive({
+    req(input$producto)
+    
+    datos <- datos_cepal %>%
+      filter(buscar == input$producto)
+    
+    if (input$region == "América Latina") {
+      datos <- datos %>% filter(region_nombre == "América Latina")
+    } else if (input$region == "Caribe") {
+      datos <- datos %>% filter(region_nombre == "Caribe")
+    }
+    
+    return(datos)
+  })
+  
+  output$grafico <- renderPlotly({
+    datos <- datos_filtrados()
+    
+    datos <- datos %>%
+      mutate(
+        color = case_when(
+          pais_codigo == "PER" ~ "Perú",
+          region_nombre == "América Latina" ~ "América Latina",
+          region_nombre == "Caribe" ~ "Caribe"
+        )
+      )
+    
+    colores_region <- c(
+      "América Latina" = "#1f77b4",  # azul
+      "Caribe" = "#ff7f0e",          # naranja
+      "Perú" = "red"
+    )
+    
+    p <- ggplot(datos, aes(x = reorder(periodo, año), y = precio)) +
+      geom_boxplot(fill = "lightgray", outlier.shape = NA) +
+      geom_point(aes(color = color, text = paste("País:", pais_codigo, "<br>Precio:", precio)),
+                 position = position_jitter(width = 0.2), alpha = 0.7, size = 2) +
+      scale_color_manual(values = colores_region) +
+      theme_minimal() +
+      labs(title = "Distribución de precios por trimestre",
+           subtitle = paste("Producto:", input$producto),
+           x = "Trimestre", y = "Precio",
+           color = "Región") +
+      theme(legend.position = "top")
+    
+    ggplotly(p, tooltip = "text")
+  })
+  
+  output$tabla <- renderDT({
+    datatable(datos_filtrados(), options = list(pageLength = 10))
+  })
+}
+
+shinyApp(ui, server)
+
+
+
